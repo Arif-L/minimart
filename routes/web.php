@@ -1,10 +1,12 @@
 <?php
 
+use Illuminate\Support\Facades\Schema;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BarangController;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\MasterDataController;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return redirect('/login');
@@ -15,97 +17,406 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 Route::middleware('auth')->group(function () {
+
+    // DASHBOARD
     Route::get('/dashboard', function () {
-        return view('dashboard.index');
+
+        $riwayatTransaksi = collect();
+        $totalTransaksi = 0;
+        $penjualanHariIni = 0;
+
+        if (Schema::hasTable('penjualan') && Schema::hasTable('karyawan')) {
+
+            $riwayatTransaksi = DB::table('penjualan')
+                ->join(
+                    'karyawan',
+                    'penjualan.id_karyawan',
+                    '=',
+                    'karyawan.id_karyawan'
+                )
+                ->select(
+                    'penjualan.id_penjualan',
+                    'penjualan.tanggal',
+                    'penjualan.total',
+                    'penjualan.metode_bayar',
+                    'karyawan.nama_karyawan'
+                )
+                ->orderByDesc('penjualan.id_penjualan')
+                ->limit(5)
+                ->get()
+                ->map(function ($trx) {
+                    return [
+                        'kode' => 'TRX-' . str_pad(
+                            $trx->id_penjualan,
+                            6,
+                            '0',
+                            STR_PAD_LEFT
+                        ),
+                        'waktu' => \Carbon\Carbon::parse($trx->tanggal)
+                            ->format('d/m/Y H:i:s'),
+                        'kasir' => $trx->nama_karyawan,
+                        'metode' => $trx->metode_bayar ?? 'Tunai',
+                        'total' => $trx->total,
+                    ];
+                });
+
+            $totalTransaksi = DB::table('penjualan')->count();
+
+            $penjualanHariIni = DB::table('penjualan')
+                ->whereDate('tanggal', today())
+                ->sum('total');
+        }
+
+        return view('dashboard.index', compact(
+            'riwayatTransaksi',
+            'totalTransaksi',
+            'penjualanHariIni'
+        ));
     });
 
-    // Akses Admin & Gudang (CRUD Barang)
+    // ADMIN DAN GUDANG: BARANG
     Route::middleware('role:admin,gudang')->group(function () {
+
         Route::get('/barang', [BarangController::class, 'index']);
         Route::post('/barang', [BarangController::class, 'store']);
         Route::put('/barang/{id}', [BarangController::class, 'update']);
         Route::delete('/barang/{id}', [BarangController::class, 'destroy']);
+
     });
 
-    // Akses Admin & Kasir (POS Kasir & Riwayat Transaksi)
+    // ADMIN DAN KASIR: POS DAN RIWAYAT
     Route::middleware('role:admin,kasir')->group(function () {
+
+        // HALAMAN KASIR
         Route::get('/kasir', function () {
-            return view('kasir.index');
+
+            $barangsKasir = collect();
+
+            if (Schema::hasTable('barang')) {
+
+                $cols = Schema::getColumnListing('barang');
+
+                $idCol = in_array('id_barang', $cols)
+                    ? 'id_barang'
+                    : 'id';
+
+                $nameCol = in_array('nama_barang', $cols)
+                    ? 'nama_barang'
+                    : 'nama';
+
+                $satCol = in_array('satuan', $cols)
+                    ? 'satuan'
+                    : null;
+
+                $priceCol = in_array('harga_jual', $cols)
+                    ? 'harga_jual'
+                    : 'harga';
+
+                $stockCol = in_array('stok', $cols)
+                    ? 'stok'
+                    : null;
+
+                $rows = DB::table('barang')
+                    ->orderBy($idCol)
+                    ->get();
+
+                $barangsKasir = $rows->map(function ($r) use (
+                    $idCol,
+                    $nameCol,
+                    $satCol,
+                    $priceCol,
+                    $stockCol
+                ) {
+
+                    $arr = (array) $r;
+
+                    return (object) [
+                        'id' => $arr[$idCol] ?? 0,
+                        'nama' => $arr[$nameCol] ?? '-',
+                        'satuan' => $satCol
+                            ? strtoupper((string) ($arr[$satCol] ?? 'PCS'))
+                            : 'PCS',
+                        'harga' => (int) round((float) ($arr[$priceCol] ?? 0)),
+                        'stok' => $stockCol
+                            ? (int) ($arr[$stockCol] ?? 0)
+                            : 0,
+                    ];
+                });
+            }
+
+            return view('kasir.index', compact('barangsKasir'));
         });
 
+        // PROSES TRANSAKSI POS
         Route::post('/kasir', function (Request $request) {
-            $bayar = (int) ($request->input('bayar') ?? 0);
-            $total = (int) ($request->input('total') ?? $request->input('total_belanja') ?? $bayar);
-            $metode = $request->input('metode_bayar') ?? 'Tunai';
-            $itemRingkasan = $request->input('ringkasan_item') ?? $request->input('items') ?? 'Transaksi POS ViaMart';
-            $kembalian = max(0, $bayar - $total);
 
-            $riwayat = session()->get('riwayat_transaksi', []);
-
-            array_unshift($riwayat, [
-                'kode' => 'TRX-' . now()->format('Ymd-His') . '-' . rand(10, 99),
-                'waktu' => now()->format('d/m/Y H:i:s'),
-                'kasir' => auth()->user()->name ?? auth()->user()->nama ?? 'Kasir ViaMart',
-                'metode' => $metode,
-                'item' => is_array($itemRingkasan) ? json_encode($itemRingkasan) : (string) $itemRingkasan,
-                'total' => $total,
-                'bayar' => $bayar,
-                'kembalian' => $kembalian,
-                'status' => 'Berhasil',
+            $validated = $request->validate([
+                'items' => 'required|array|min:1',
+                'items.*.id_barang' => 'required|integer',
+                'items.*.jumlah' => 'required|integer|min:1',
+                'bayar' => 'required|integer|min:0',
+                'metode_bayar' => 'required|in:Tunai,QRIS,Debit',
             ]);
 
-            session()->put('riwayat_transaksi', $riwayat);
+            // AMBIL KARYAWAN DARI ID AKUN LOGIN
+            $user = auth()->user();
 
-            return redirect('/kasir')->with(
-                'success',
-                "Transaksi ({$metode}) diproses. Uang diterima: Rp " . number_format($bayar, 0, ',', '.') . '.'
-            );
+            $karyawan = DB::table('karyawan')
+                ->where('id_karyawan', $user->id_karyawan)
+                ->first();
+
+            if (!$karyawan) {
+                return back()->withErrors([
+                    'kasir' => 'Akun belum terhubung dengan data karyawan. Hubungi administrator.',
+                ])->withInput();
+            }
+
+            try {
+
+                $idPenjualan = DB::transaction(function () use (
+                    $validated,
+                    $karyawan
+                ) {
+
+                    $total = 0;
+                    $detailItems = [];
+
+                    // VALIDASI BARANG DAN STOK
+                    foreach ($validated['items'] as $item) {
+
+                        $barang = DB::table('barang')
+                            ->where('id_barang', $item['id_barang'])
+                            ->lockForUpdate()
+                            ->first();
+
+                        if (!$barang) {
+                            throw new \RuntimeException(
+                                'Barang tidak ditemukan.'
+                            );
+                        }
+
+                        $jumlah = (int) $item['jumlah'];
+                        $harga = (int) $barang->harga_jual;
+                        $stok = (int) $barang->stok;
+
+                        if ($stok < $jumlah) {
+                            throw new \RuntimeException(
+                                'Stok ' . $barang->nama_barang .
+                                ' tidak mencukupi. Stok tersedia: ' . $stok
+                            );
+                        }
+
+                        $subtotal = $jumlah * $harga;
+                        $total += $subtotal;
+
+                        $detailItems[] = [
+                            'id_barang' => $barang->id_barang,
+                            'jumlah' => $jumlah,
+                            'harga' => $harga,
+                            'subtotal' => $subtotal,
+                        ];
+                    }
+
+                    // VALIDASI PEMBAYARAN
+                    $bayar = (int) $validated['bayar'];
+
+                    if ($bayar < $total) {
+                        throw new \RuntimeException(
+                            'Uang pembayaran kurang dari total tagihan.'
+                        );
+                    }
+
+                    $kembalian = $bayar - $total;
+
+                    // SIMPAN TRANSAKSI UTAMA
+                    $idPenjualan = DB::table('penjualan')->insertGetId([
+                        'tanggal' => now(),
+                        'id_pelanggan' => null,
+                        'id_karyawan' => $karyawan->id_karyawan,
+                        'total' => $total,
+                        'bayar' => $bayar,
+                        'kembalian' => $kembalian,
+                        'metode_bayar' => $validated['metode_bayar'],
+                    ]);
+
+                    // SIMPAN DETAIL DAN KURANGI STOK
+                    foreach ($detailItems as $detail) {
+
+                        DB::table('detail_penjualan')->insert([
+                            'id_penjualan' => $idPenjualan,
+                            'id_barang' => $detail['id_barang'],
+                            'jumlah' => $detail['jumlah'],
+                            'harga' => $detail['harga'],
+                            'subtotal' => $detail['subtotal'],
+                        ]);
+
+                        DB::table('barang')
+                            ->where('id_barang', $detail['id_barang'])
+                            ->decrement('stok', $detail['jumlah']);
+                    }
+
+                    return $idPenjualan;
+                });
+
+                return redirect('/kasir')->with(
+                    'success',
+                    'Transaksi berhasil disimpan! Nomor transaksi: TRX-' .
+                    str_pad($idPenjualan, 6, '0', STR_PAD_LEFT)
+                );
+
+            } catch (\Throwable $e) {
+
+                report($e);
+
+                return back()->withErrors([
+                    'transaksi' => $e instanceof \RuntimeException
+                        ? $e->getMessage()
+                        : 'Transaksi gagal disimpan. Silakan periksa struktur tabel database.',
+                ])->withInput();
+            }
         });
 
+        // RIWAYAT TRANSAKSI
         Route::get('/transaksi', function () {
-            return view('transaksi');
+
+            $riwayatTransaksi = DB::table('penjualan')
+                ->join(
+                    'karyawan',
+                    'penjualan.id_karyawan',
+                    '=',
+                    'karyawan.id_karyawan'
+                )
+                ->orderByDesc('penjualan.id_penjualan')
+                ->get()
+                ->map(function ($trx) {
+
+                    $detail = DB::table('detail_penjualan')
+                        ->join(
+                            'barang',
+                            'detail_penjualan.id_barang',
+                            '=',
+                            'barang.id_barang'
+                        )
+                        ->where(
+                            'detail_penjualan.id_penjualan',
+                            $trx->id_penjualan
+                        )
+                        ->select(
+                            'barang.nama_barang',
+                            'detail_penjualan.jumlah'
+                        )
+                        ->get();
+
+                    return [
+                        'id' => $trx->id_penjualan,
+                        'kode' => 'TRX-' . str_pad(
+                            $trx->id_penjualan,
+                            6,
+                            '0',
+                            STR_PAD_LEFT
+                        ),
+                        'waktu' => \Carbon\Carbon::parse($trx->tanggal)
+                            ->format('d/m/Y H:i:s'),
+                        'kasir' => $trx->nama_karyawan,
+                        'item' => $detail->map(function ($d) {
+                            return $d->nama_barang . ' (' . $d->jumlah . 'x)';
+                        })->implode(', '),
+                        'metode' => $trx->metode_bayar ?? 'Tunai',
+                        'total' => $trx->total,
+                        'bayar' => $trx->bayar,
+                        'kembalian' => $trx->kembalian,
+                        'status' => 'Berhasil',
+                    ];
+                });
+
+            return view('transaksi', compact('riwayatTransaksi'));
         });
 
         Route::get('/riwayat-transaksi', function () {
-            return view('transaksi');
+            return redirect('/transaksi');
         });
+
     });
 
-    // Khusus Admin (Kategori, Supplier, Pengguna & RBAC)
+    // KHUSUS ADMIN
     Route::middleware('role:admin')->group(function () {
-        Route::get('/kategori', function () {
-            return view('kategori.index');
-        });
 
-        Route::get('/supplier', function () {
-            return view('supplier.index');
-        });
+        // HAPUS RIWAYAT TRANSAKSI
+        Route::delete('/transaksi/{id}', function ($id) {
 
-        Route::get('/pengguna', function () {
-            return view('pengguna.index');
-        });
+            try {
 
-        Route::get('/users', function () {
-            return view('pengguna.index');
-        });
+                DB::transaction(function () use ($id) {
 
-        Route::get('/rbac', function () {
-            return view('rbac.index');
-        });
-    });
-});
-// Khusus Admin (Kategori, Supplier, Pengguna & RBAC)
-    Route::middleware('role:admin')->group(function () {
+                    // CARI TRANSAKSI
+                    $penjualan = DB::table('penjualan')
+                        ->where('id_penjualan', $id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$penjualan) {
+                        throw new \RuntimeException(
+                            'Transaksi tidak ditemukan.'
+                        );
+                    }
+
+                    // AMBIL DETAIL TRANSAKSI
+                    $details = DB::table('detail_penjualan')
+                        ->where('id_penjualan', $id)
+                        ->get();
+
+                    // KEMBALIKAN STOK BARANG
+                    foreach ($details as $detail) {
+
+                        DB::table('barang')
+                            ->where('id_barang', $detail->id_barang)
+                            ->increment('stok', $detail->jumlah);
+                    }
+
+                    // HAPUS DETAIL TRANSAKSI
+                    DB::table('detail_penjualan')
+                        ->where('id_penjualan', $id)
+                        ->delete();
+
+                    // HAPUS TRANSAKSI UTAMA
+                    DB::table('penjualan')
+                        ->where('id_penjualan', $id)
+                        ->delete();
+                });
+
+                return redirect('/transaksi')->with(
+                    'success',
+                    'Riwayat transaksi berhasil dihapus dan stok barang telah dikembalikan.'
+                );
+
+            } catch (\Throwable $e) {
+
+                report($e);
+
+                return redirect('/transaksi')->with(
+                    'error',
+                    'Riwayat transaksi gagal dihapus. ' .
+                    ($e instanceof \RuntimeException
+                        ? $e->getMessage()
+                        : 'Periksa relasi tabel database.')
+                );
+            }
+
+        })->name('transaksi.destroy');
+
+        // KATEGORI
         Route::get('/kategori', [MasterDataController::class, 'indexKategori']);
         Route::post('/kategori', [MasterDataController::class, 'storeKategori']);
         Route::put('/kategori/{id}', [MasterDataController::class, 'updateKategori']);
         Route::delete('/kategori/{id}', [MasterDataController::class, 'destroyKategori']);
 
+        // SUPPLIER
         Route::get('/supplier', [MasterDataController::class, 'indexSupplier']);
         Route::post('/supplier', [MasterDataController::class, 'storeSupplier']);
         Route::put('/supplier/{id}', [MasterDataController::class, 'updateSupplier']);
         Route::delete('/supplier/{id}', [MasterDataController::class, 'destroySupplier']);
 
+        // PENGGUNA
         Route::get('/pengguna', function () {
             return view('pengguna.index');
         });
@@ -114,7 +425,11 @@ Route::middleware('auth')->group(function () {
             return view('pengguna.index');
         });
 
+        // RBAC
         Route::get('/rbac', function () {
             return view('rbac.index');
         });
+
     });
+
+});
