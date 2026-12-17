@@ -1,4 +1,3 @@
-
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -9,7 +8,6 @@ return new class extends Migration
 {
     public function up(): void
     {
-
         // 2. KATEGORI
         Schema::create('kategori', function (Blueprint $table) {
             $table->id('id_kategori');
@@ -137,6 +135,5 @@ return new class extends Migration
         Schema::dropIfExists('supplier');
         Schema::dropIfExists('pelanggan');
         Schema::dropIfExists('karyawan');
-        Schema::dropIfExists('users');
     }
 };

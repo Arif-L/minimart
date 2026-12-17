@@ -16,9 +16,24 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            $table->dropUnique(['username']);
-            $table->dropColumn(['username', 'role']);
-        });
+        if (!Schema::hasTable('users')) {
+            return;
+        }
+
+        $columns = [];
+
+        if (Schema::hasColumn('users', 'username')) {
+            $columns[] = 'username';
+        }
+
+        if (Schema::hasColumn('users', 'role')) {
+            $columns[] = 'role';
+        }
+
+        if (!empty($columns)) {
+            Schema::table('users', function (Blueprint $table) use ($columns) {
+                $table->dropColumn($columns);
+            });
+        }
     }
 };

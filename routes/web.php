@@ -18,33 +18,59 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 Route::middleware('auth')->group(function () {
 
+    // =====================================================
     // DASHBOARD
+    // =====================================================
+
     Route::get('/dashboard', function () {
 
         $riwayatTransaksi = collect();
         $totalTransaksi = 0;
         $penjualanHariIni = 0;
 
-        if (Schema::hasTable('penjualan') && Schema::hasTable('karyawan')) {
+        if (
+            Schema::hasTable('penjualan') &&
+            Schema::hasTable('karyawan')
+        ) {
 
-            $riwayatTransaksi = DB::table('penjualan')
-                ->join(
+            $query = DB::table('penjualan')
+                ->leftJoin(
                     'karyawan',
                     'penjualan.id_karyawan',
                     '=',
                     'karyawan.id_karyawan'
-                )
-                ->select(
-                    'penjualan.id_penjualan',
-                    'penjualan.tanggal',
-                    'penjualan.total',
-                    'penjualan.metode_bayar',
-                    'karyawan.nama_karyawan'
-                )
+                );
+
+            $adaIdUser = Schema::hasColumn('penjualan', 'id_user');
+
+            if ($adaIdUser) {
+                $query->leftJoin(
+                    'users',
+                    'penjualan.id_user',
+                    '=',
+                    'users.id'
+                );
+            }
+
+            $select = [
+                'penjualan.id_penjualan',
+                'penjualan.tanggal',
+                'penjualan.total',
+                'penjualan.metode_bayar',
+                'karyawan.nama_karyawan',
+            ];
+
+            if ($adaIdUser) {
+                $select[] = 'users.name as nama_akun';
+            }
+
+            $riwayatTransaksi = $query
+                ->select($select)
                 ->orderByDesc('penjualan.id_penjualan')
                 ->limit(5)
                 ->get()
                 ->map(function ($trx) {
+
                     return [
                         'kode' => 'TRX-' . str_pad(
                             $trx->id_penjualan,
@@ -52,9 +78,14 @@ Route::middleware('auth')->group(function () {
                             '0',
                             STR_PAD_LEFT
                         ),
+
                         'waktu' => \Carbon\Carbon::parse($trx->tanggal)
                             ->format('d/m/Y H:i:s'),
-                        'kasir' => $trx->nama_karyawan,
+
+                        'kasir' => $trx->nama_akun
+                            ?? $trx->nama_karyawan
+                            ?? '-',
+
                         'metode' => $trx->metode_bayar ?? 'Tunai',
                         'total' => $trx->total,
                     ];
@@ -74,7 +105,11 @@ Route::middleware('auth')->group(function () {
         ));
     });
 
+
+    // =====================================================
     // ADMIN DAN GUDANG: BARANG
+    // =====================================================
+
     Route::middleware('role:admin,gudang')->group(function () {
 
         Route::get('/barang', [BarangController::class, 'index']);
@@ -84,7 +119,11 @@ Route::middleware('auth')->group(function () {
 
     });
 
-    // ADMIN DAN KASIR: POS DAN RIWAYAT
+
+    // =====================================================
+    // ADMIN DAN KASIR: POS DAN RIWAYAT TRANSAKSI
+    // =====================================================
+
     Route::middleware('role:admin,kasir')->group(function () {
 
         // HALAMAN KASIR
@@ -136,7 +175,9 @@ Route::middleware('auth')->group(function () {
                         'satuan' => $satCol
                             ? strtoupper((string) ($arr[$satCol] ?? 'PCS'))
                             : 'PCS',
-                        'harga' => (int) round((float) ($arr[$priceCol] ?? 0)),
+                        'harga' => (int) round(
+                            (float) ($arr[$priceCol] ?? 0)
+                        ),
                         'stok' => $stockCol
                             ? (int) ($arr[$stockCol] ?? 0)
                             : 0,
@@ -147,7 +188,11 @@ Route::middleware('auth')->group(function () {
             return view('kasir.index', compact('barangsKasir'));
         });
 
-        // PROSES TRANSAKSI POS
+
+        // =================================================
+        // PROSES PENYIMPANAN TRANSAKSI POS
+        // =================================================
+
         Route::post('/kasir', function (Request $request) {
 
             $validated = $request->validate([
@@ -158,24 +203,36 @@ Route::middleware('auth')->group(function () {
                 'metode_bayar' => 'required|in:Tunai,QRIS,Debit',
             ]);
 
-            // AMBIL KARYAWAN DARI ID AKUN LOGIN
+            // Ambil akun yang sedang login
             $user = auth()->user();
 
+            // Pastikan kolom id_user tersedia
+            if (!Schema::hasColumn('penjualan', 'id_user')) {
+                return back()->withErrors([
+                    'transaksi' => 'Kolom id_user belum tersedia pada tabel penjualan.'
+                ])->withInput();
+            }
+
+            // Ambil data karyawan dari akun login
             $karyawan = DB::table('karyawan')
                 ->where('id_karyawan', $user->id_karyawan)
                 ->first();
 
             if (!$karyawan) {
                 return back()->withErrors([
-                    'kasir' => 'Akun belum terhubung dengan data karyawan. Hubungi administrator.',
+                    'kasir' => 'Akun belum terhubung dengan data karyawan. Hubungi administrator.'
                 ])->withInput();
             }
+
+            // ID akun login
+            $userId = $user->id;
 
             try {
 
                 $idPenjualan = DB::transaction(function () use (
                     $validated,
-                    $karyawan
+                    $karyawan,
+                    $userId
                 ) {
 
                     $total = 0;
@@ -230,16 +287,27 @@ Route::middleware('auth')->group(function () {
 
                     // SIMPAN TRANSAKSI UTAMA
                     $idPenjualan = DB::table('penjualan')->insertGetId([
+
                         'tanggal' => now(),
+
                         'id_pelanggan' => null,
+
                         'id_karyawan' => $karyawan->id_karyawan,
+
+                        // ID USER YANG MELAKUKAN TRANSAKSI
+                        'id_user' => $userId,
+
                         'total' => $total,
+
                         'bayar' => $bayar,
+
                         'kembalian' => $kembalian,
+
                         'metode_bayar' => $validated['metode_bayar'],
+
                     ]);
 
-                    // SIMPAN DETAIL DAN KURANGI STOK
+                    // SIMPAN DETAIL TRANSAKSI DAN KURANGI STOK
                     foreach ($detailItems as $detail) {
 
                         DB::table('detail_penjualan')->insert([
@@ -271,21 +339,48 @@ Route::middleware('auth')->group(function () {
                 return back()->withErrors([
                     'transaksi' => $e instanceof \RuntimeException
                         ? $e->getMessage()
-                        : 'Transaksi gagal disimpan. Silakan periksa struktur tabel database.',
+                        : 'Transaksi gagal disimpan. Silakan periksa struktur tabel database.'
                 ])->withInput();
             }
         });
 
+
+        // =================================================
         // RIWAYAT TRANSAKSI
+        // =================================================
+
         Route::get('/transaksi', function () {
 
-            $riwayatTransaksi = DB::table('penjualan')
-                ->join(
+            $adaIdUser = Schema::hasColumn('penjualan', 'id_user');
+
+            $query = DB::table('penjualan')
+                ->leftJoin(
                     'karyawan',
                     'penjualan.id_karyawan',
                     '=',
                     'karyawan.id_karyawan'
-                )
+                );
+
+            if ($adaIdUser) {
+                $query->leftJoin(
+                    'users',
+                    'penjualan.id_user',
+                    '=',
+                    'users.id'
+                );
+            }
+
+            $select = [
+                'penjualan.*',
+                'karyawan.nama_karyawan',
+            ];
+
+            if ($adaIdUser) {
+                $select[] = 'users.name as nama_akun';
+            }
+
+            $riwayatTransaksi = $query
+                ->select($select)
                 ->orderByDesc('penjualan.id_penjualan')
                 ->get()
                 ->map(function ($trx) {
@@ -308,23 +403,36 @@ Route::middleware('auth')->group(function () {
                         ->get();
 
                     return [
+
                         'id' => $trx->id_penjualan,
+
                         'kode' => 'TRX-' . str_pad(
                             $trx->id_penjualan,
                             6,
                             '0',
                             STR_PAD_LEFT
                         ),
+
                         'waktu' => \Carbon\Carbon::parse($trx->tanggal)
                             ->format('d/m/Y H:i:s'),
-                        'kasir' => $trx->nama_karyawan,
+
+                        // UTAMAKAN NAMA AKUN LOGIN
+                        'kasir' => $trx->nama_akun
+                            ?? $trx->nama_karyawan
+                            ?? '-',
+
                         'item' => $detail->map(function ($d) {
                             return $d->nama_barang . ' (' . $d->jumlah . 'x)';
                         })->implode(', '),
+
                         'metode' => $trx->metode_bayar ?? 'Tunai',
+
                         'total' => $trx->total,
+
                         'bayar' => $trx->bayar,
+
                         'kembalian' => $trx->kembalian,
+
                         'status' => 'Berhasil',
                     ];
                 });
@@ -332,13 +440,19 @@ Route::middleware('auth')->group(function () {
             return view('transaksi', compact('riwayatTransaksi'));
         });
 
+
+        // ALIAS RIWAYAT TRANSAKSI
         Route::get('/riwayat-transaksi', function () {
             return redirect('/transaksi');
         });
 
     });
 
+
+    // =====================================================
     // KHUSUS ADMIN
+    // =====================================================
+
     Route::middleware('role:admin')->group(function () {
 
         // HAPUS RIWAYAT TRANSAKSI
@@ -373,12 +487,12 @@ Route::middleware('auth')->group(function () {
                             ->increment('stok', $detail->jumlah);
                     }
 
-                    // HAPUS DETAIL TRANSAKSI
+                    // HAPUS DETAIL
                     DB::table('detail_penjualan')
                         ->where('id_penjualan', $id)
                         ->delete();
 
-                    // HAPUS TRANSAKSI UTAMA
+                    // HAPUS TRANSAKSI
                     DB::table('penjualan')
                         ->where('id_penjualan', $id)
                         ->delete();
@@ -404,17 +518,20 @@ Route::middleware('auth')->group(function () {
 
         })->name('transaksi.destroy');
 
+
         // KATEGORI
         Route::get('/kategori', [MasterDataController::class, 'indexKategori']);
         Route::post('/kategori', [MasterDataController::class, 'storeKategori']);
         Route::put('/kategori/{id}', [MasterDataController::class, 'updateKategori']);
         Route::delete('/kategori/{id}', [MasterDataController::class, 'destroyKategori']);
 
+
         // SUPPLIER
         Route::get('/supplier', [MasterDataController::class, 'indexSupplier']);
         Route::post('/supplier', [MasterDataController::class, 'storeSupplier']);
         Route::put('/supplier/{id}', [MasterDataController::class, 'updateSupplier']);
         Route::delete('/supplier/{id}', [MasterDataController::class, 'destroySupplier']);
+
 
         // PENGGUNA
         Route::get('/pengguna', function () {
@@ -424,6 +541,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/users', function () {
             return view('pengguna.index');
         });
+
 
         // RBAC
         Route::get('/rbac', function () {
