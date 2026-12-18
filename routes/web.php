@@ -535,11 +535,11 @@ Route::middleware('auth')->group(function () {
 
         // PENGGUNA
         Route::get('/pengguna', function () {
-            return view('pengguna.index');
+            return view('Pengguna.index');
         });
 
         Route::get('/users', function () {
-            return view('pengguna.index');
+            return view('Pengguna.index');
         });
 
 
