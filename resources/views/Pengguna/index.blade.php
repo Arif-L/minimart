@@ -36,11 +36,18 @@
 <div class="card card-formal">
     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
-            <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>Daftar Pengguna ViaMart</h6>
-            <small class="text-muted">Kelola akun pengguna dan peran akses (admin, kasir, gudang)</small>
+            <h6 class="mb-0 fw-bold text-dark">
+                <i class="bi bi-people-fill me-2 text-primary"></i>
+                Daftar Pengguna ViaMart
+            </h6>
+            <small class="text-muted">
+                Kelola akun pengguna dan peran akses (admin, kasir, gudang)
+            </small>
         </div>
+
         <a href="{{ url('/rbac') }}" class="btn btn-outline-primary btn-sm">
-            <i class="bi bi-shield-lock-fill me-1"></i> Lihat Role & Hak Akses
+            <i class="bi bi-shield-lock-fill me-1"></i>
+            Lihat Role & Hak Akses
         </a>
     </div>
 
@@ -51,12 +58,13 @@
                     <tr>
                         <th width="65" class="text-center">ID</th>
                         <th>Nama Pengguna</th>
-                        <th>Email</th>
+                        <th>Username</th>
                         <th class="text-center">Role</th>
                         <th class="text-center">Status</th>
                         <th>Cakupan Hak Akses</th>
                     </tr>
                 </thead>
+
                 <tbody>
                     @foreach($penggunas as $usr)
                         @php
@@ -67,17 +75,35 @@
                                 default => 'bg-secondary',
                             };
                         @endphp
+
                         <tr>
-                            <td class="text-center fw-semibold">{{ $usr['id'] }}</td>
-                            <td class="fw-semibold text-dark">{{ $usr['nama'] }}</td>
-                            <td>{{ $usr['email'] }}</td>
-                            <td class="text-center">
-                                <span class="badge {{ $badgeClass }} text-uppercase">{{ $usr['role'] }}</span>
+                            <td class="text-center fw-semibold">
+                                {{ $usr['id'] }}
                             </td>
-                            <td class="text-center">
-                                <span class="badge bg-success-subtle text-success border border-success-subtle">{{ $usr['status'] }}</span>
+
+                            <td class="fw-semibold text-dark">
+                                {{ $usr['nama'] }}
                             </td>
-                            <td>{{ $usr['akses'] }}</td>
+
+                            <td>
+                                {{ $usr['username'] }}
+                            </td>
+
+                            <td class="text-center">
+                                <span class="badge {{ $badgeClass }} text-uppercase">
+                                    {{ $usr['role'] }}
+                                </span>
+                            </td>
+
+                            <td class="text-center">
+                                <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                    {{ $usr['status'] }}
+                                </span>
+                            </td>
+
+                            <td>
+                                {{ $usr['akses'] }}
+                            </td>
                         </tr>
                     @endforeach
                 </tbody>
