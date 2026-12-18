@@ -9,7 +9,7 @@
         [
             'id' => 1,
             'nama' => 'Administrator ViaMart',
-            'email' => 'admin@viamart.id',
+            'username' => 'admin',
             'role' => 'admin',
             'status' => 'Aktif',
             'akses' => 'Akses penuh seluruh modul (Dashboard, Kasir, Transaksi, Barang, Kategori, Supplier, Pengguna, RBAC)',
@@ -17,7 +17,7 @@
         [
             'id' => 2,
             'nama' => 'Kasir Utama',
-            'email' => 'kasir@viamart.id',
+            'username' => 'kasir',
             'role' => 'kasir',
             'status' => 'Aktif',
             'akses' => 'Dashboard, Kasir (Point of Sale), dan Riwayat Transaksi',
@@ -25,7 +25,7 @@
         [
             'id' => 3,
             'nama' => 'Petugas Gudang',
-            'email' => 'gudang@viamart.id',
+            'username' => 'gudang',
             'role' => 'gudang',
             'status' => 'Aktif',
             'akses' => 'Dashboard dan Manajemen Data Barang (CRUD Inventaris)',
