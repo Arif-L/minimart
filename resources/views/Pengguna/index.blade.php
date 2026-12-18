@@ -30,6 +30,22 @@
             'status' => 'Aktif',
             'akses' => 'Dashboard dan Manajemen Data Barang (CRUD Inventaris)',
         ],
+        [
+            'id' => 4,
+            'nama' => 'Silvia Anita Sihombing',
+            'username' => 'silvia',
+            'role' => 'kasir',
+            'status' => 'Aktif',
+            'akses' => 'Dashboard dan Manajemen Data Barang (CRUD Inventaris)',
+        ],
+        [
+            'id' => 5,
+            'nama' => 'kimy',
+            'username' => 'kimy',
+            'role' => 'kasir',
+            'status' => 'Aktif',
+            'akses' => 'Dashboard dan Manajemen Data Barang (CRUD Inventaris)',
+        ],
     ];
 @endphp
 
